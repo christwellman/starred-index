@@ -110,6 +110,7 @@ def rank(stars, user, orgs, contributed, now):
             "stars": r["stargazers_count"], "score": round(score, 1),
             "pushed": (r.get("pushed_at") or "")[:10], "starred": (starred_at or "")[:10],
             "archived": bool(r.get("archived")), "lang": r.get("language") or "",
+            "topics": r.get("topics") or [],
         })
     rows.sort(key=lambda x: -x["score"])
     for i, x in enumerate(rows, 1):
@@ -128,6 +129,8 @@ main{max-width:1000px;margin:0 auto;padding:28px 18px}
 h1{font-size:24px;margin:0 0 4px}.sub{color:var(--muted);margin:0 0 14px}
 details{background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin-bottom:14px}
 summary{cursor:pointer;font-weight:600}
+.bar{display:flex;gap:8px}.bar input{flex:1}select{padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit;margin-bottom:12px}
+mark{background:#fff3b0;color:inherit;border-radius:2px}@media(prefers-color-scheme:dark){mark{background:#5c4a00}}
 input{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit;margin-bottom:12px}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{cursor:pointer;user-select:none;white-space:nowrap;font-size:13px;color:var(--muted)}th:hover{color:var(--fg)}
@@ -140,14 +143,21 @@ a{color:var(--link);text-decoration:none;font-weight:600}a:hover{text-decoration
 <details><summary>How the ranking works</summary>
 <p>Score out of 100 = __WS__% popularity (log of stars, scaled to the most-starred repo here) + __WA__% activity (last push, losing half its credit every __AH__ days; archived repos get none) + __WN__% how recently you starred it (half credit every __NH__ days).</p>
 <p>Left out: __DROPPED__. "Contributed" means GitHub search finds a pull request or a commit you authored in that repo.</p></details>
-<input id="q" placeholder="Filter by name or description" aria-label="Filter">
+<div class="bar"><input id="q" type="search" placeholder="Search name, description, language or topic  ( / )" aria-label="Search" autofocus><select id="lang" aria-label="Language"><option value="">All languages</option></select></div>
+<p class="sub" id="cnt"></p>
 <table><thead><tr><th class="n" data-k="rank">Rank</th><th data-k="name">Repo</th><th data-k="desc">Description</th><th class="n" data-k="stars">Stars</th></tr></thead><tbody id="b"></tbody></table>
 </main><script>
 const rows=__DATA__;let key="rank",asc=true;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-function draw(){const q=document.getElementById("q").value.toLowerCase();
-const v=rows.filter(r=>(r.name+" "+r.desc).toLowerCase().includes(q)).sort((a,b)=>{const x=a[key],y=b[key];return (x<y?-1:x>y?1:0)*(asc?1:-1)});
-document.getElementById("b").innerHTML=v.map(r=>`<tr title="Score ${r.score} · last push ${esc(r.pushed)} · starred ${esc(r.starred)}"><td class="n">${r.rank}</td><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.name)}</a>${r.archived?'<span class="tag">archived</span>':''}</td><td class="d">${esc(r.desc)}</td><td class="n">${r.stars.toLocaleString()}</td></tr>`).join("");}
+const langs=[...new Set(rows.map(r=>r.lang).filter(Boolean))].sort();
+document.getElementById("lang").innerHTML+=langs.map(l=>`<option>${esc(l)}</option>`).join("");
+const hay=r=>(r.name+" "+r.desc+" "+r.lang+" "+(r.topics||[]).join(" ")).toLowerCase();
+const hl=(s,terms)=>{const low=s.toLowerCase();const m=new Array(s.length).fill(false);terms.forEach(w=>{let k=low.indexOf(w);while(w&&k>-1){for(let x=k;x<k+w.length;x++)m[x]=true;k=low.indexOf(w,k+1)}});let o="",on=false;for(let x=0;x<s.length;x++){if(m[x]!==on){o+=m[x]?"<mark>":"</mark>";on=m[x]}o+=esc(s[x])}return o+(on?"</mark>":"")};
+function draw(){const terms=document.getElementById("q").value.toLowerCase().trim().split(/ +/).filter(Boolean);const lang=document.getElementById("lang").value;
+const v=rows.filter(r=>(!lang||r.lang===lang)&&terms.every(w=>hay(r).includes(w))).sort((a,b)=>{const x=a[key],y=b[key];return (x<y?-1:x>y?1:0)*(asc?1:-1)});
+document.getElementById("b").innerHTML=v.map(r=>`<tr title="Score ${r.score} · last push ${esc(r.pushed)} · starred ${esc(r.starred)}"><td class="n">${r.rank}</td><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${hl(r.name,terms)}</a>${r.archived?'<span class="tag">archived</span>':''}</td><td class="d">${hl(r.desc,terms)}</td><td class="n">${r.stars.toLocaleString()}</td></tr>`).join("");document.getElementById("cnt").textContent=(terms.length||lang)?`${v.length} of ${rows.length} repos match`:"";}
+document.addEventListener("keydown",e=>{if(e.key==="/"&&document.activeElement.tagName!=="INPUT"){e.preventDefault();document.getElementById("q").focus()}});
+document.getElementById("lang").onchange=draw;
 document.querySelectorAll("th").forEach(th=>th.onclick=()=>{const k=th.dataset.k;asc=k===key?!asc:(k==="rank"||k==="name"||k==="desc");key=k;draw()});
 document.getElementById("q").oninput=draw;draw();
 </script></body></html>"""
