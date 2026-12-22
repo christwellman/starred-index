@@ -16,3 +16,6 @@ GitHub Pages on a private repo needs a paid GitHub plan; on a free plan the repo
 
 ## Tweak the ranking
 Weights and half-lives sit at the top of `build_index.py` (W_STARS, W_ACTIVITY, W_STARRED, ACTIVITY_HALF_LIFE, STARRED_HALF_LIFE).
+
+## Where's the page?
+It isn't committed: each run builds `site/index.html` and deploys it straight to GitHub Pages. The repo only keeps `history.json`, the daily star counts the run commits back so the page can show stars gained over the last 48 hours.

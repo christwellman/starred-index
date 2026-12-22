@@ -18,6 +18,8 @@ W_STARRED = 0.20        # how recently you starred it
 ACTIVITY_HALF_LIFE = 180  # days: a repo last pushed 180 days ago gets half the activity credit
 STARRED_HALF_LIFE = 365   # days: a star from a year ago gets half the recency credit
 ARCHIVED_ACTIVITY = 0.0   # archived repos get no activity credit
+GROWTH_HOURS = 48         # "stars gained" compares against the newest snapshot at least this old
+HISTORY_DAYS = 10         # snapshots older than this are dropped from history.json
 
 API = "https://api.github.com"
 
@@ -118,6 +120,29 @@ def rank(stars, user, orgs, contributed, now):
     return rows, dropped
 
 
+def ts(t):
+    return dt.datetime.fromisoformat(t)
+
+
+def add_growth(rows, path, now):
+    """Set row["gain"] from star snapshots in history.json, add today's snapshot. Returns hours covered."""
+    try:
+        with open(path) as f:
+            history = json.load(f)
+    except FileNotFoundError:
+        history = {}
+    old = [t for t in history if ts(t) <= now - dt.timedelta(hours=GROWTH_HOURS - 1)]
+    base_t = max(old, key=ts) if old else min(history, key=ts, default=None)  # until 48h of history exists, use the oldest
+    base = history.get(base_t, {})
+    for r in rows:
+        r["gain"] = r["stars"] - base[r["name"]] if r["name"] in base else None
+    history[now.isoformat(timespec="seconds")] = {r["name"]: r["stars"] for r in rows}
+    history = {t: v for t, v in history.items() if ts(t) >= now - dt.timedelta(days=HISTORY_DAYS)}
+    with open(path, "w") as f:
+        json.dump(dict(sorted(history.items())), f, indent=0, sort_keys=True)
+    return round((now - ts(base_t)).total_seconds() / 3600) if base_t else None
+
+
 PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Starred repos, ranked</title>
@@ -136,6 +161,10 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 8px;
 th{cursor:pointer;user-select:none;white-space:nowrap;font-size:13px;color:var(--muted)}th:hover{color:var(--fg)}
 td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}th.n{text-align:right}
 a{color:var(--link);text-decoration:none;font-weight:600}a:hover{text-decoration:underline}
+.tops{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-bottom:18px}
+.tops section{border:1px solid var(--line);border-radius:8px;padding:10px 14px}.tops h2{font-size:15px;margin:0 0 6px}
+.tops ol{margin:0;padding-left:22px}.tops li{margin:2px 0}
+.tops .n{float:right;color:var(--muted);font-variant-numeric:tabular-nums}.up{color:#1a7f37}
 .d{color:var(--muted)}.tag{font-size:11px;border:1px solid var(--line);border-radius:10px;padding:0 6px;margin-left:6px;color:var(--muted)}
 </style></head><body><main>
 <h1>Starred repos, ranked</h1>
@@ -143,9 +172,11 @@ a{color:var(--link);text-decoration:none;font-weight:600}a:hover{text-decoration
 <details><summary>How the ranking works</summary>
 <p>Score out of 100 = __WS__% popularity (log of stars, scaled to the most-starred repo here) + __WA__% activity (last push, losing half its credit every __AH__ days; archived repos get none) + __WN__% how recently you starred it (half credit every __NH__ days).</p>
 <p>Left out: __DROPPED__. "Contributed" means GitHub search finds a pull request or a commit you authored in that repo.</p></details>
+<div class="tops"><section><h2>Most starred</h2><ol id="top"></ol></section>
+<section><h2>Most stars gained, __GW__</h2><ol id="grow"></ol></section></div>
 <div class="bar"><input id="q" type="search" placeholder="Search name, description, language or topic  ( / )" aria-label="Search" autofocus><select id="lang" aria-label="Language"><option value="">All languages</option></select></div>
 <p class="sub" id="cnt"></p>
-<table><thead><tr><th class="n" data-k="rank">Rank</th><th data-k="name">Repo</th><th data-k="desc">Description</th><th class="n" data-k="stars">Stars</th></tr></thead><tbody id="b"></tbody></table>
+<table><thead><tr><th class="n" data-k="rank">Rank</th><th data-k="name">Repo</th><th data-k="desc">Description</th><th class="n" data-k="stars">Stars</th><th class="n" data-k="gain" title="Stars gained, __GW__">Gained</th></tr></thead><tbody id="b"></tbody></table>
 </main><script>
 const rows=__DATA__;let key="rank",asc=true;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -154,21 +185,26 @@ document.getElementById("lang").innerHTML+=langs.map(l=>`<option>${esc(l)}</opti
 const hay=r=>(r.name+" "+r.desc+" "+r.lang+" "+(r.topics||[]).join(" ")).toLowerCase();
 const hl=(s,terms)=>{const low=s.toLowerCase();const m=new Array(s.length).fill(false);terms.forEach(w=>{let k=low.indexOf(w);while(w&&k>-1){for(let x=k;x<k+w.length;x++)m[x]=true;k=low.indexOf(w,k+1)}});let o="",on=false;for(let x=0;x<s.length;x++){if(m[x]!==on){o+=m[x]?"<mark>":"</mark>";on=m[x]}o+=esc(s[x])}return o+(on?"</mark>":"")};
 function draw(){const terms=document.getElementById("q").value.toLowerCase().trim().split(/ +/).filter(Boolean);const lang=document.getElementById("lang").value;
-const v=rows.filter(r=>(!lang||r.lang===lang)&&terms.every(w=>hay(r).includes(w))).sort((a,b)=>{const x=a[key],y=b[key];return (x<y?-1:x>y?1:0)*(asc?1:-1)});
-document.getElementById("b").innerHTML=v.map(r=>`<tr title="Score ${r.score} · last push ${esc(r.pushed)} · starred ${esc(r.starred)}"><td class="n">${r.rank}</td><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${hl(r.name,terms)}</a>${r.archived?'<span class="tag">archived</span>':''}</td><td class="d">${hl(r.desc,terms)}</td><td class="n">${r.stars.toLocaleString()}</td></tr>`).join("");document.getElementById("cnt").textContent=(terms.length||lang)?`${v.length} of ${rows.length} repos match`:"";}
+const v=rows.filter(r=>(!lang||r.lang===lang)&&terms.every(w=>hay(r).includes(w))).sort((a,b)=>{const x=a[key]??-1,y=b[key]??-1;return (x<y?-1:x>y?1:0)*(asc?1:-1)});
+document.getElementById("b").innerHTML=v.map(r=>`<tr title="Score ${r.score} · last push ${esc(r.pushed)} · starred ${esc(r.starred)}"><td class="n">${r.rank}</td><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${hl(r.name,terms)}</a>${r.archived?'<span class="tag">archived</span>':''}</td><td class="d">${hl(r.desc,terms)}</td><td class="n">${r.stars.toLocaleString()}</td><td class="n up">${r.gain>0?"+"+r.gain.toLocaleString():""}</td></tr>`).join("");document.getElementById("cnt").textContent=(terms.length||lang)?`${v.length} of ${rows.length} repos match`:"";}
 document.addEventListener("keydown",e=>{if(e.key==="/"&&document.activeElement.tagName!=="INPUT"){e.preventDefault();document.getElementById("q").focus()}});
 document.getElementById("lang").onchange=draw;
 document.querySelectorAll("th").forEach(th=>th.onclick=()=>{const k=th.dataset.k;asc=k===key?!asc:(k==="rank"||k==="name"||k==="desc");key=k;draw()});
 document.getElementById("q").oninput=draw;draw();
+const li=(r,n)=>`<li><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.name)}</a><span class="n${n[0]==="+"?" up":""}">${n}</span></li>`;
+document.getElementById("top").innerHTML=[...rows].sort((a,b)=>b.stars-a.stars).slice(0,10).map(r=>li(r,r.stars.toLocaleString())).join("");
+const g=rows.filter(r=>r.gain>0).sort((a,b)=>b.gain-a.gain).slice(0,10);
+document.getElementById("grow").innerHTML=g.length?g.map(r=>li(r,"+"+r.gain.toLocaleString())).join(""):'<li class="d" style="list-style:none">Shows after the next daily run.</li>';
 </script></body></html>"""
 
 
-def render(rows, dropped, now):
+def render(rows, dropped, now, hours=None):
     d = ", ".join(f"{v} {k}" for k, v in dropped.items())
     rep = {"__COUNT__": str(len(rows)), "__UPDATED__": now.strftime("%b %d, %Y"),
            "__WS__": str(round(W_STARS * 100)), "__WA__": str(round(W_ACTIVITY * 100)),
            "__WN__": str(round(W_STARRED * 100)), "__AH__": str(ACTIVITY_HALF_LIFE),
            "__NH__": str(STARRED_HALF_LIFE), "__DROPPED__": html.escape(d),
+           "__GW__": f"last {hours}h" if hours else "since last run",
            "__DATA__": json.dumps(rows).replace("</", "<\\/")}
     out = PAGE
     for k, v in rep.items():
@@ -183,6 +219,7 @@ def main():
     ap.add_argument("--contributed", help="JSON list of owner/repo to treat as contributed (skips search)")
     ap.add_argument("--orgs", help="comma-separated orgs to exclude (skips the orgs API call)")
     ap.add_argument("--out", default="docs/index.html")
+    ap.add_argument("--history", default="history.json", help="star snapshots used for the stars-gained column")
     a = ap.parse_args()
     now = dt.datetime.now(dt.timezone.utc)
     stars = load_stars(a.user, a.input)
@@ -190,9 +227,10 @@ def main():
         {o["login"].lower() for o in paged(f"/users/{a.user}/orgs")}
     contributed = {x.lower() for x in json.load(open(a.contributed))} if a.contributed else contributed_repos(a.user)
     rows, dropped = rank(stars, a.user, orgs, contributed, now)
+    hours = add_growth(rows, a.history, now)
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with open(a.out, "w") as f:
-        f.write(render(rows, dropped, now))
+        f.write(render(rows, dropped, now, hours))
     with open(os.path.join(os.path.dirname(a.out) or ".", "index.json"), "w") as f:
         json.dump(rows, f, indent=1)
     print(f"{len(stars)} starred, {len(rows)} kept, dropped {dropped}")

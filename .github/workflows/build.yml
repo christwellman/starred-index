@@ -4,7 +4,7 @@ on:
     - cron: "17 10 * * *"   # daily, about 5 AM Eastern
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write   # commits history.json
   pages: write
   id-token: write
 concurrency:
@@ -25,7 +25,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_USER: ${{ github.repository_owner }}
-        run: python3 build_index.py --out site/index.html
+        run: python3 build_index.py --out site/index.html --history history.json
+      - name: Save star history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add history.json
+          git commit -m "Update star history" && git push || echo "nothing to save"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
